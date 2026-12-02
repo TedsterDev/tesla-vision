@@ -17,16 +17,22 @@
 # Env:
 #   IMAGE        image to test (default: tesla-alerts-processor)
 #   MODELS_HOST  weights to mount read-only (default: /mnt/jetsondata/tesla-alerts/models)
+#   TESTS_DIR    run this tests/ directory (mounted read-only over the image's
+#                /app/tests) instead of the one baked into the image
 
 set -u
 
 image="${IMAGE:-tesla-alerts-processor}"
 models="${MODELS_HOST:-/mnt/jetsondata/tesla-alerts/models}"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+tests_dir="${TESTS_DIR:-$repo/tests}"
 
 if [ "$#" -eq 0 ]; then
-  set -- $(cd "$repo" && ls tests/test_*.py)
+  set -- $(cd "$tests_dir/.." && ls tests/test_*.py)
 fi
+
+tests_mount=""
+[ -n "${TESTS_DIR:-}" ] && tests_mount="-v $TESTS_DIR:/app/tests:ro"
 
 model_mount=""
 [ -d "$models" ] && model_mount="-v $models:/models:ro -e MODELS_DIR=/models"
@@ -35,7 +41,7 @@ model_mount=""
 exec docker run --rm --runtime nvidia \
   -v /usr/local/cuda-12.6:/usr/local/cuda:ro \
   -v /usr/lib/aarch64-linux-gnu:/host-lib:ro \
-  $model_mount \
+  $model_mount $tests_mount \
   -e PYTHONPATH=/app -e BASE_DIR=/scratch/data -e TZ=America/Los_Angeles \
   "$image" sh -c '
     mkdir -p /scratch/data
