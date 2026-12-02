@@ -17,7 +17,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # Stability checks sleep; make them instant for tests.
-os.environ.setdefault("BASE_DIR", tempfile.mkdtemp(prefix="ingest-test-"))
+# A fresh directory of our own, never whatever BASE_DIR already says: inside
+# the processor container BASE_DIR is /data, the live data, and main()
+# deletes this directory when it finishes.
+SANDBOX = Path(tempfile.mkdtemp(prefix="ingest-test-"))
+os.environ["BASE_DIR"] = str(SANDBOX)
+os.environ["DB_PATH"] = str(SANDBOX / "scout.db")
 from src import common    # noqa: E402
 from src import ingest    # noqa: E402
 
@@ -145,7 +150,7 @@ def main() -> int:
         except Exception as error:                        # noqa: BLE001
             failures += 1; print(f"  ERROR {test.__name__}: {type(error).__name__}: {error}")
     print(f"\n{len(tests) - failures}/{len(tests)} passed")
-    shutil.rmtree(os.environ["BASE_DIR"], ignore_errors=True)
+    shutil.rmtree(SANDBOX, ignore_errors=True)
     return 1 if failures else 0
 
 

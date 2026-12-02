@@ -899,8 +899,16 @@ RESULT: PASS - all 10 mutations were caught.
 ### 3. Standing behaviour tests
 
 ```bash
-docker compose exec processor sh -c 'for t in /app/tests/test_*.py; do python -u "$t"; done'
+./scripts/run_tests_in_image.sh
 ```
+
+This runs every `tests/test_*.py` inside the processor image, in a throwaway
+container with no data mount and the model weights mounted read-only. Never
+run the tests with `docker compose exec processor`: that container's
+`BASE_DIR` is the live `/data`, and on 2026-11-27 two test files cleaned up
+there and deleted the database, media and models (FLEET-709).
+`tests/test_sandboxing.py` fails if any test file inherits `BASE_DIR` or
+`DB_PATH` or deletes whatever the environment points at.
 
 24 scenarios pinning the judgement calls: the neighbour scores low, the
 multi-drive follower scores high, a whitelisted entity scores zero, encounter
@@ -923,6 +931,7 @@ python3 tests/test_correlate.py   # scoring scenarios (no deps)
 python3 tests/test_alpr.py        # OCR + voting (needs cv2; skips without tesseract)
 python3 tests/test_faces.py       # identity clustering (needs cv2, numpy)
 python3 tests/test_natix.py       # VX360 mirror: refusal, crash safety, pruning (no deps)
+python3 tests/test_sandboxing.py  # no test touches the BASE_DIR / DB_PATH it was run with
 python3 tests/test_sighting_media.py  # sighting frames + their boxes (needs cv2, ultralytics)
 python3 tests/test_carstore.py    # car storage: drives, formatting, snapshots (no deps)
 python3 tests/test_processor_retention.py  # processed/ pruning (needs cv2, ultralytics)
