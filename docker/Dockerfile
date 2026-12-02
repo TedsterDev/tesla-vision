@@ -64,8 +64,10 @@ RUN pip install --no-cache-dir "fast-plate-ocr==1.1.0" "onnxruntime==1.23.2"
 COPY src/ /app/src
 
 # Tests and the backfill utility ship in the image so they can be run against
-# the exact dependency set the pipeline uses:
-#   docker compose exec processor python -u /app/tests/test_alpr.py
+# the exact dependency set the pipeline uses. Tests run in a throwaway
+# container WITHOUT the data mount - never `docker compose exec processor`,
+# whose BASE_DIR is the live /data:
+#   ./scripts/run_tests_in_image.sh
 #   docker compose exec processor python -u /app/scripts/backfill.py
 COPY tests/ /app/tests
 COPY scripts/ /app/scripts
