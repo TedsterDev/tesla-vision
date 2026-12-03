@@ -441,7 +441,7 @@ PAGE_STYLES = """
     --high:#ff5c5c; --medium:#ffb020; --low:#4ad07a;
   }
   * { box-sizing:border-box; }
-  body { background:var(--bg); color:var(--text); margin:0;
+  body { background:var(--bg); color:var(--text); margin:0; line-height:1.5;
          font-family:ui-sans-serif, system-ui, -apple-system, sans-serif; }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
@@ -486,8 +486,18 @@ PAGE_STYLES = """
   button:hover, .btn:hover { border-color:var(--accent); text-decoration:none; }
   .media-link { display:inline-block; padding:4px 9px; font-size:12px; margin:2px 4px 2px 0;
                 white-space:nowrap; }
-  input[type=text] { background:var(--panel-2); border:1px solid var(--line); color:var(--text);
+  input[type=text], select { background:var(--panel-2); border:1px solid var(--line); color:var(--text);
                      border-radius:9px; padding:7px 11px; font-family:inherit; font-size:13px; }
+  /* iOS zooms into any field under 16px; the car and phones get 16px. */
+  @media (max-width: 700px) {
+    input[type=text], select, textarea { font-size:16px; }
+  }
+  /* Touch screens (the car, phones): every tap target at least 44px. Links
+     need a box for min-height to apply; :not([hidden]) keeps hidden ones hidden. */
+  @media (pointer: coarse) {
+    button, .btn, select, input[type=text] { min-height:44px; }
+    a.btn:not([hidden]), nav a.tab { display:inline-flex; align-items:center; min-height:44px; }
+  }
   #map { height:520px; border-radius:14px; border:1px solid var(--line); }
   .reason { padding:3px 0; font-size:13px; }
   .reason::before { content:"▸ "; color:var(--accent); }
@@ -1079,9 +1089,14 @@ VIEWER_STYLES = """
   #vw .vw-help { color:var(--muted); font-size:11px; }
   #vw .vw-overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
   #vw .vw-boxinfo { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #vw label.vw-lbl { font-size:12px; color:var(--muted); }
   @media (max-width: 700px) {
     #vw .vw-help, #vw .vw-hide-narrow, #vw .vw-boxinfo { display:none; }
     #vw .vw-nav { padding:10px 6px; font-size:18px; }
+    #vw select { font-size:16px; }
+  }
+  @media (pointer: coarse) {
+    #vw button, #vw select, #vw a.vw-btn { min-height:44px; min-width:44px; }
   }
 """
 
@@ -1091,6 +1106,7 @@ VIEWER_HTML = """
     <div class="vw-caption" id="vw-caption"></div>
     <span class="vw-boxinfo" id="vw-boxinfo"></span>
     <button data-vw="boxes" id="vw-boxes" class="on" title="Detection boxes (B)">▣ Boxes</button>
+    <label for="vw-minconf" class="vw-lbl">Minimum confidence</label>
     <select id="vw-minconf" title="Only boxes at or above this confidence">
       <option value="0">all</option><option value="0.5">≥ 0.50</option><option value="0.7">≥ 0.70</option>
     </select>
@@ -1115,6 +1131,7 @@ VIEWER_HTML = """
     <button data-vw="fwd" title="Next frame (→)">❙▶︎</button>
     <input type="range" class="vw-scrub" id="vw-scrub" min="0" max="0" value="0" aria-label="Scrub frames">
     <span class="vw-time" id="vw-time">–</span>
+    <label for="vw-speed" class="vw-lbl">Playback speed</label>
     <select id="vw-speed" title="Playback speed">
       <option value="0.25">¼×</option><option value="0.5">½×</option>
       <option value="1" selected>1×</option><option value="2">2×</option>
@@ -2097,6 +2114,10 @@ SYSBAR_SCRIPT = """
   for (const button of document.querySelectorAll("[data-demo]")) {
     button.addEventListener("click", async () => {
       const action = button.dataset.demo === "stop" ? "stop" : "start";
+      // Errors show in place under the buttons (no browser alert box).
+      const demoError = document.getElementById("demo-error");
+      const showDemoError = (text) => { demoError.textContent = text; demoError.hidden = !text; };
+      showDemoError("");
       button.disabled = true;
       try {
         const response = await fetch(URL_ROOT + "/api/demo", {
@@ -2104,9 +2125,9 @@ SYSBAR_SCRIPT = """
           body: JSON.stringify({action: action, mode: action === "start" ? button.dataset.demo : null}),
         });
         const answer = await response.json();
-        if (!answer.ok) alert("Demo: " + answer.error);
+        if (!answer.ok) showDemoError("Demo not " + (action === "stop" ? "stopped" : "started") + ": " + answer.error);
       } catch (error) {
-        alert("Demo request failed: " + error);
+        showDemoError("Demo request did not reach the dashboard: " + error);
       } finally {
         button.disabled = false;
         setTimeout(refreshPipeline, 1200);
@@ -2705,6 +2726,7 @@ def index(limit: int = 25):
           </div>
         </div>
         <div class="demo-banner" id="demo-banner" hidden></div>
+        <div class="reason alarm" id="demo-error" role="alert" hidden></div>
         <div class="flow">
           <div class="node" id="n-car"><div class="nh"><span class="dot"></span>Car drive</div>
             <div class="nv">–</div><div class="ns">–</div></div>
@@ -3379,11 +3401,11 @@ def entity_view(entity_type: str, entity_id: str):
               <div class="card">
                 <div style="font-weight:700; margin-bottom:10px;">Same person as someone else?</div>
                 <div class="row" style="align-items:center;">
-                  <select id="mergeTarget" style="background:var(--panel-2); color:var(--text);
-                          border:1px solid var(--line); border-radius:9px; padding:7px 11px;
-                          font-family:inherit; font-size:13px;">{options}</select>
+                  <label for="mergeTarget">Merge into</label>
+                  <select id="mergeTarget">{options}</select>
                   <button onclick="mergeInto()">Merge this into the selected person</button>
                 </div>
+                <div class="reason alarm" id="mergeError" role="alert" hidden></div>
                 <div class="muted" style="margin-top:10px;">
                   Clustering splits one person into several identities when lighting or pose
                   changes a lot. Merging combines their sighting histories, which is what the
@@ -3410,6 +3432,7 @@ def entity_view(entity_type: str, entity_id: str):
       <div class="card">
         <div style="font-weight:700; margin-bottom:10px;">Classification</div>
         <div class="row" style="align-items:center;">
+          <label for="label">Name</label>
           <input type="text" id="label" placeholder="Give this a name" value="{esc(entity["label"] or "")}" />
           <button onclick="saveLabel()">Save name</button>
           <button onclick="toggleKnown()" id="knownBtn">
@@ -3427,6 +3450,7 @@ def entity_view(entity_type: str, entity_id: str):
 
       <div class="card">
         <div style="font-weight:700; margin-bottom:10px;">Sighting history ({len(detections)})</div>
+        <div class="reason alarm" id="splitError" role="alert" hidden></div>
         <table>
           <tr><th>when</th><th>camera</th><th>clip</th><th>location</th><th>evidence</th><th>media</th>{split_header}</tr>
           {detection_rows}
@@ -3462,7 +3486,13 @@ def entity_view(entity_type: str, entity_id: str):
           }});
           const result = await response.json();
           if (result.ok) location.href = `{URL_ROOT}/entity/face/${{target}}`;
-          else alert("Merge failed: " + (result.error || "unknown error"));
+          else showError("mergeError", "Merge failed: " + (result.error || "unknown error"));
+        }}
+        // Errors show beside the control that failed (no browser alert box).
+        function showError(id, text) {{
+          const box = document.getElementById(id);
+          box.textContent = text;
+          box.hidden = false;
         }}
         async function splitDetection(detectionId) {{
           const response = await fetch(`{URL_ROOT}/api/faces/detections/${{detectionId}}/split`, {{
@@ -3470,7 +3500,7 @@ def entity_view(entity_type: str, entity_id: str):
           }});
           const result = await response.json();
           if (result.ok) location.href = `{URL_ROOT}/entity/face/${{result.new_face_id}}`;
-          else alert("Split failed: " + (result.error || "unknown error"));
+          else showError("splitError", "Split failed: " + (result.error || "unknown error"));
         }}
       </script>
     """
@@ -5876,8 +5906,23 @@ def findmy_view():
             {confirm_note}
           </div>
         """
+        # Asked in the page before following a stale link, with buttons that
+        # say what happens. Outside #findmy-data so the stale dimming skips it.
+        stale_dialog_html = """
+      <dialog id="stale-go" aria-labelledby="stale-go-title"
+              style="max-width:520px; background:var(--panel); color:var(--text);
+                     border:1px solid var(--line); border-radius:14px; padding:16px;">
+        <div id="stale-go-title" style="font-weight:800; font-size:17px; margin-bottom:8px;">Open an old position?</div>
+        <div id="stale-go-reason" class="muted" style="margin-bottom:16px;"></div>
+        <div class="row">
+          <button type="button" id="stale-go-open">Open stale position</button>
+          <button type="button" id="stale-go-stay">Stay here</button>
+        </div>
+      </dialog>
+        """
     else:
         links_html = ""
+        stale_dialog_html = ""
 
     cross_check = state.get("cross_check")
     cross_check_html = (
@@ -5958,6 +6003,7 @@ def findmy_view():
           </div>
         </div>
       </div>
+      {stale_dialog_html}
     """
 
     script = """
@@ -6309,20 +6355,37 @@ def findmy_view():
       });
   }
 
+  // A stale link asks first, in an in-page dialog whose buttons say what
+  // happens. "Open stale position" replays the click on the same link, so its
+  // target and rel stay exactly as served.
   var linkBox = el("findmy-links");
-  if (linkBox) {
+  var staleGo = el("stale-go");
+  var staleTarget = null, staleAllowed = false;
+  function closeStaleGo() {
+    staleTarget = null;
+    if (staleGo.close) { staleGo.close(); } else { staleGo.removeAttribute("open"); }
+  }
+  if (linkBox && staleGo) {
     linkBox.addEventListener("click", function (event) {
       if (band !== "unreliable" && !isStale) { return; }
       var anchor = event.target && event.target.closest ? event.target.closest("a") : null;
       if (!anchor) { return; }
+      if (staleAllowed) { staleAllowed = false; return; }
       var reason = isStale
         ? "This page has lost contact with the dashboard, so this position is at least as "
           + "old as the last refresh and may be much older (" + bandLabel + ")."
         : "This position is more than 12 hours old (" + bandLabel + ").";
-      if (!window.confirm(reason + " Navigate to it anyway?")) {
-        event.preventDefault();
-      }
+      event.preventDefault();
+      staleTarget = anchor;
+      el("stale-go-reason").textContent = reason + " Open it anyway?";
+      if (staleGo.showModal) { staleGo.showModal(); } else { staleGo.setAttribute("open", ""); }
     });
+    el("stale-go-open").addEventListener("click", function () {
+      var anchor = staleTarget;
+      closeStaleGo();
+      if (anchor) { staleAllowed = true; anchor.click(); }
+    });
+    el("stale-go-stay").addEventListener("click", closeStaleGo);
   }
 
   var resume = el("findmy-resume");

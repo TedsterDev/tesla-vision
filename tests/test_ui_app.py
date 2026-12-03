@@ -1195,6 +1195,102 @@ def test_the_format_endpoint_refuses_everything_but_a_confirmed_json_request():
 
 
 # ---------------------------------------------------------------------------
+# UI rules: no browser dialogs, labelled fields, touch-sized targets
+# ---------------------------------------------------------------------------
+import re                                                 # noqa: E402
+
+BROWSER_DIALOG = re.compile(r"(?<![\w$])(?:window\.)?(?:alert|confirm|prompt)\s*\(")
+
+
+def with_second_face():
+    """seed_sightings() plus another person, so the merge block renders."""
+    seed_sightings()
+    connection = ui_app.get_connection()
+    try:
+        connection.execute(
+            "INSERT INTO faces (id, person_name, first_seen_ts, last_seen_ts, detection_count) "
+            "VALUES ('face02', 'Stranger #2', ?, ?, 1)", (NOW - 40, NOW - 40))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_no_page_opens_a_browser_alert_confirm_or_prompt():
+    with_second_face()
+    set_only_poll(ts=NOW - 13 * 3600)
+    try:
+        pages = {path: render(path)[2] for path in ("/", "/plates", "/faces", "/timeline", "/storage",
+                                                   "/entity/face/face01", "/entity/plate/plate01")}
+        pages["findmy"] = ui_app.findmy_view().body.decode("utf-8")
+    finally:
+        clear_sightings()
+    for name, page in pages.items():
+        found = BROWSER_DIALOG.findall(page)
+        assert not found, (name, found)
+
+
+def test_demo_errors_show_under_the_demo_buttons():
+    _, _, page = render("/")
+    assert 'id="demo-error" role="alert" hidden' in page
+    assert 'showDemoError("Demo not "' in page and "did not reach the dashboard" in page
+
+
+def test_the_person_page_labels_its_fields_and_shows_merge_and_split_errors_in_place():
+    with_second_face()
+    try:
+        _, _, page = render("/entity/face/face01")
+    finally:
+        clear_sightings()
+    assert '<label for="label">Name</label>' in page
+    assert '<label for="mergeTarget">Merge into</label>' in page
+    assert 'id="mergeError" role="alert" hidden' in page and 'showError("mergeError"' in page
+    assert 'id="splitError" role="alert" hidden' in page and 'showError("splitError"' in page
+
+
+def test_a_stale_map_link_asks_in_the_page_with_buttons_that_say_what_happens():
+    set_only_poll(ts=NOW - 13 * 3600)
+    page = ui_app.findmy_view().body.decode("utf-8")
+    assert 'id="link-google"' in page
+    dialog = page.split('<dialog id="stale-go"')[1].split("</dialog>")[0]
+    assert ">Open stale position</button>" in dialog and ">Stay here</button>" in dialog
+    # Outside the region that dims when the page goes stale.
+    assert page.index('<dialog id="stale-go"') > page.index('id="findmy-resume"')
+    assert "staleAllowed = true; anchor.click();" in page
+    assert 'el("stale-go-stay").addEventListener("click", closeStaleGo)' in page
+
+
+def test_no_map_links_means_no_stale_link_dialog():
+    connection = ui_app.get_connection()
+    try:
+        connection.execute("DELETE FROM polls")
+        connection.commit()
+    finally:
+        connection.close()
+    remove_heartbeat()
+    page = ui_app.findmy_view().body.decode("utf-8")
+    assert 'id="link-google"' not in page and 'id="stale-go"' not in page
+    assert "if (linkBox && staleGo)" in page, "the script must not assume the dialog exists"
+
+
+def test_the_viewer_lists_have_visible_labels():
+    _, _, page = render("/")
+    assert '<label for="vw-minconf" class="vw-lbl">Minimum confidence</label>' in page
+    assert '<label for="vw-speed" class="vw-lbl">Playback speed</label>' in page
+
+
+def test_touch_screens_get_44px_targets_and_phones_get_16px_fields():
+    _, _, page = render("/")
+    assert "line-height:1.5;" in page.split("body {")[1].split("}")[0]
+    coarse = page.split("@media (pointer: coarse) {")[1].split("\n  }")[0]
+    assert "button, .btn, select, input[type=text] { min-height:44px; }" in coarse
+    assert "nav a.tab" in coarse and "a.btn:not([hidden])" in coarse
+    phone = page.split("@media (max-width: 700px) {\n    input[type=text], select, textarea")[1]
+    assert phone.lstrip().startswith("{ font-size:16px; }")
+    assert "#vw button, #vw select, #vw a.vw-btn { min-height:44px; min-width:44px; }" in page
+    assert "#vw select { font-size:16px; }" in page
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     tests = [
         value for name, value in sorted(globals().items())
